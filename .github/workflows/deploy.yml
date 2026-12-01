@@ -25,13 +25,13 @@ jobs:
         env:
           SSH_HOST: ${{ secrets.SCCWEBDESIGN_SSH_HOST }}
           SSH_USERNAME: ${{ secrets.SCCWEBDESIGN_SSH_USERNAME }}
-          SSH_PASSWORD: ${{ secrets.SCCWEBDESIGN_SSH_PASSWORD }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
           SSH_PORT: ${{ secrets.SCCWEBDESIGN_SSH_PORT }}
           HOSTINGER_PUBLIC_HTML_DIR: ${{ secrets.SCCWEBDESIGN_HOSTINGER_PUBLIC_HTML_DIR }}
         run: |
           set -euo pipefail
           missing=0
-          for var in SSH_HOST SSH_USERNAME SSH_PASSWORD SSH_PORT HOSTINGER_PUBLIC_HTML_DIR; do
+          for var in SSH_HOST SSH_USERNAME SSH_KEY SSH_PORT HOSTINGER_PUBLIC_HTML_DIR; do
             if [ -z "${!var:-}" ]; then
               echo "Missing required secret: $var"
               missing=1
@@ -78,7 +78,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y sshpass rsync imagemagick
+          sudo apt-get install -y rsync imagemagick
 
       - name: Vendor first-party portfolio media
         shell: bash
@@ -119,22 +119,33 @@ jobs:
           test -s _deploy/assets/evidence/pearl-current.webp
           test -s _deploy/assets/evidence/leweslive-current.webp
 
+      - name: Configure SSH deploy key
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          ssh-keygen -y -P '' -f "$HOME/.ssh/id_ed25519" >/dev/null || { echo "::error::SSH_KEY is not an unencrypted OpenSSH private key"; exit 1; }
+          # ssh tries id_rsa/id_ecdsa/id_ed25519 by default; this name works for any key type.
+
       - name: Test Hostinger SSH connection
         shell: bash
         env:
-          SSHPASS: ${{ secrets.SCCWEBDESIGN_SSH_PASSWORD }}
           SSH_HOST: ${{ secrets.SCCWEBDESIGN_SSH_HOST }}
           SSH_USERNAME: ${{ secrets.SCCWEBDESIGN_SSH_USERNAME }}
           SSH_PORT: ${{ secrets.SCCWEBDESIGN_SSH_PORT }}
           TARGET: ${{ secrets.SCCWEBDESIGN_HOSTINGER_PUBLIC_HTML_DIR }}
         run: |
           set -euo pipefail
-          sshpass -e ssh -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 "$SSH_USERNAME@$SSH_HOST" "echo SSH_OK && test -n '$TARGET' && pwd && whoami"
+          ssh -o BatchMode=yes -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 "$SSH_USERNAME@$SSH_HOST" "echo SSH_OK && test -n '$TARGET' && pwd && whoami"
 
       - name: Create bounded production backup
         shell: bash
         env:
-          SSHPASS: ${{ secrets.SCCWEBDESIGN_SSH_PASSWORD }}
           SSH_HOST: ${{ secrets.SCCWEBDESIGN_SSH_HOST }}
           SSH_USERNAME: ${{ secrets.SCCWEBDESIGN_SSH_USERNAME }}
           SSH_PORT: ${{ secrets.SCCWEBDESIGN_SSH_PORT }}
@@ -142,44 +153,41 @@ jobs:
         run: |
           set -euo pipefail
           BACKUP_NAME="backup-$(date -u +%Y%m%d-%H%M%S)"
-          sshpass -e ssh -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$SSH_USERNAME@$SSH_HOST" "set -e; mkdir -p '$TARGET' '$TARGET/_backups/$BACKUP_NAME'; find '$TARGET' -maxdepth 1 -mindepth 1 ! -name '_backups' -exec cp -a {} '$TARGET/_backups/$BACKUP_NAME/' \\; ; ls -1dt '$TARGET'/_backups/backup-* 2>/dev/null | tail -n +6 | xargs -r rm -rf"
+          ssh -o BatchMode=yes -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$SSH_USERNAME@$SSH_HOST" "set -e; mkdir -p '$TARGET' '$TARGET/_backups/$BACKUP_NAME'; find '$TARGET' -maxdepth 1 -mindepth 1 ! -name '_backups' -exec cp -a {} '$TARGET/_backups/$BACKUP_NAME/' \\; ; ls -1dt '$TARGET'/_backups/backup-* 2>/dev/null | tail -n +6 | xargs -r rm -rf"
 
       - name: Clean current live files
         shell: bash
         env:
-          SSHPASS: ${{ secrets.SCCWEBDESIGN_SSH_PASSWORD }}
           SSH_HOST: ${{ secrets.SCCWEBDESIGN_SSH_HOST }}
           SSH_USERNAME: ${{ secrets.SCCWEBDESIGN_SSH_USERNAME }}
           SSH_PORT: ${{ secrets.SCCWEBDESIGN_SSH_PORT }}
           TARGET: ${{ secrets.SCCWEBDESIGN_HOSTINGER_PUBLIC_HTML_DIR }}
         run: |
           set -euo pipefail
-          sshpass -e ssh -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$SSH_USERNAME@$SSH_HOST" "find '$TARGET' -maxdepth 1 -mindepth 1 ! -name '_backups' -exec rm -rf {} +"
+          ssh -o BatchMode=yes -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$SSH_USERNAME@$SSH_HOST" "find '$TARGET' -maxdepth 1 -mindepth 1 ! -name '_backups' -exec rm -rf {} +"
 
       - name: Upload SCC Web Design files
         shell: bash
         env:
-          SSHPASS: ${{ secrets.SCCWEBDESIGN_SSH_PASSWORD }}
           SSH_HOST: ${{ secrets.SCCWEBDESIGN_SSH_HOST }}
           SSH_USERNAME: ${{ secrets.SCCWEBDESIGN_SSH_USERNAME }}
           SSH_PORT: ${{ secrets.SCCWEBDESIGN_SSH_PORT }}
           TARGET: ${{ secrets.SCCWEBDESIGN_HOSTINGER_PUBLIC_HTML_DIR }}
         run: |
           set -euo pipefail
-          RSYNC_RSH="sshpass -e ssh -p $SSH_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
+          RSYNC_RSH="ssh -o BatchMode=yes -p $SSH_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
           rsync -az --exclude '_backups/' -e "$RSYNC_RSH" _deploy/ "$SSH_USERNAME@$SSH_HOST:$TARGET/"
 
       - name: Verify remote release files
         shell: bash
         env:
-          SSHPASS: ${{ secrets.SCCWEBDESIGN_SSH_PASSWORD }}
           SSH_HOST: ${{ secrets.SCCWEBDESIGN_SSH_HOST }}
           SSH_USERNAME: ${{ secrets.SCCWEBDESIGN_SSH_USERNAME }}
           SSH_PORT: ${{ secrets.SCCWEBDESIGN_SSH_PORT }}
           TARGET: ${{ secrets.SCCWEBDESIGN_HOSTINGER_PUBLIC_HTML_DIR }}
         run: |
           set -euo pipefail
-          sshpass -e ssh -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$SSH_USERNAME@$SSH_HOST" "test -s '$TARGET/index.html' && test -s '$TARGET/studio-2026.css' && test -s '$TARGET/assets/vendor/crs-hero.webp' && test -s '$TARGET/assets/evidence/crs-current.webp' && test -s '$TARGET/assets/evidence/leweslive-current.webp' && grep -q 'Design people' '$TARGET/index.html' && echo REMOTE_RELEASE_OK"
+          ssh -o BatchMode=yes -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$SSH_USERNAME@$SSH_HOST" "test -s '$TARGET/index.html' && test -s '$TARGET/studio-2026.css' && test -s '$TARGET/assets/vendor/crs-hero.webp' && test -s '$TARGET/assets/evidence/crs-current.webp' && test -s '$TARGET/assets/evidence/leweslive-current.webp' && grep -q 'Design people' '$TARGET/index.html' && echo REMOTE_RELEASE_OK"
 
       - name: Check live homepage
         shell: bash
