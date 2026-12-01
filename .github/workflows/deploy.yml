@@ -25,7 +25,7 @@ jobs:
         env:
           SSH_HOST: ${{ secrets.SCCWEBDESIGN_SSH_HOST }}
           SSH_USERNAME: ${{ secrets.SCCWEBDESIGN_SSH_USERNAME }}
-          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_KEY: ${{ secrets.SSH_GITHUB_KEY }}
           SSH_PORT: ${{ secrets.SCCWEBDESIGN_SSH_PORT }}
           HOSTINGER_PUBLIC_HTML_DIR: ${{ secrets.SCCWEBDESIGN_HOSTINGER_PUBLIC_HTML_DIR }}
         run: |
@@ -122,7 +122,7 @@ jobs:
       - name: Configure SSH deploy key
         shell: bash
         env:
-          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_KEY: ${{ secrets.SSH_GITHUB_KEY }}
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.ssh"
